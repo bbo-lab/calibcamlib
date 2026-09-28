@@ -13,6 +13,9 @@ from calibcamlib.yaml_helper import collection_to_array
 from collections.abc import Iterable
 from bbo.geometry import Line, RigidTransform, AffineTransformation, Reflection
 from bbo import vectorlib
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # R,t are world->cam
@@ -337,13 +340,17 @@ class Camerasystem:
     def load_dict(filename: str | Path):
         filename = Path(filename)
         if filename.suffix == '.npy':
-            return np.load(filename.as_posix(), allow_pickle=True)[()]
+            calibration = np.load(filename.as_posix(), allow_pickle=True)[()]
         elif filename.suffix == '.yml':
             with open(filename, 'r') as stream:
                 calibration = yaml.safe_load(stream)
-                calibration["calibs"] = collection_to_array(calibration["calibs"])
-                return calibration
-        raise ValueError(f"Unsupported file format: {filename.suffix} for {filename}. Supported formats are .npy and .yml.")
+            calibration["calibs"] = collection_to_array(calibration["calibs"])
+        else:
+            raise ValueError(f"Unsupported file format: {filename.suffix} for {filename}. Supported formats are .npy and .yml.")
+        for calib in calibration["calibs"]:
+            if "projection_model" not in calib:
+                calib["projection_model"] = "perspective"
+        return calibration
 
 
     @staticmethod
@@ -428,6 +435,8 @@ def strip_calibs(calibs) -> list[dict]:
         for param in optional_parameters:
             if param in c:
                 calib_new[param] = c[param]
+            else:
+                logger.log(logging.WARNING, f"Deprecated Calibration format, parameter '{param}' is missing from calibration dictionary")
         calibs_new.append(calib_new)
     return calibs_new
 

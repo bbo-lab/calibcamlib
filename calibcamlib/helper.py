@@ -31,7 +31,7 @@ def intersect(bases, vecs):
     bases = np.asarray(bases)
     vecs = np.asarray(vecs)
     ray_ok = ~np.any(np.isnan(bases) | np.isnan(vecs), axis=-1)
-    if len(bases.shape) == 2:
+    if bases.ndim == 2:
         bases = bases[ray_ok]
         vecs = vecs[ray_ok]
         n = bases.shape[0]

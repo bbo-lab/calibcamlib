@@ -2,6 +2,8 @@ import unittest
 import numpy as np
 from calibcamlib import distortion as dist
 import pathlib
+from calibcamlib import Camerasystem
+
 
 
 class TestDistortionFunctions(unittest.TestCase):
@@ -76,6 +78,48 @@ class TestDistortionFunctions(unittest.TestCase):
             np.testing.assert_array_almost_equal(dist.distort_inverse(data['points'], ks), data['sol'][n])
 
     def test_distort_roundtrip(self):
+        #rebuild the following camera:
+        camera_calibs = {
+            'A': np.array([[1291.364, 0., 976.039],
+                     [0., 1294.719, 540.857],
+                     [0., 0., 1.]]),
+            'k': np.array([-0.394, 0.15, 0.0, 0.0, -0.029]),
+            'rvec_cam': np.array([0., 0., 0.]),
+            'sensor_size': np.array([1920, 1080]),
+            'tvec_cam': np.array([0., 0., 0.]),
+            'xi': np.array([0.537])}
+
+        cs = Camerasystem.from_calibs([camera_calibs])
+        sensor_size = camera_calibs.get("sensor_size", np.asarray([1920, 1080]))
+        grid = np.meshgrid([0, sensor_size[0]], [0, sensor_size[1]])
+        grid = np.stack(grid, axis=-1).reshape(-1, 2)
+        scaledown = 0.9
+        grid = grid * scaledown + 0.5 * (1 - scaledown) * sensor_size
+        print("grid", grid)
+        current_camera = cs.cameras[0]["camera"]
+        space_coords = current_camera.sensor_to_space(grid)
+        print("space_coords", space_coords)
+
+        if not current_camera.xi == 0:
+            norm = np.linalg.norm(space_coords, axis=-1, keepdims=True)
+            X = np.where(norm == 0, space_coords, space_coords / norm)
+            X[..., (2,)] += current_camera.xi
+
+        points = X[..., 0:2] / X[:, (2,)]
+
+        #run distort inverse on the points
+        print("points",points)
+        points_undistorted = dist.distort(points, camera_calibs['k'])
+        #run distort on the undistorted points
+        print("points_undistorted", points_undistorted)
+        points_redistorted = dist.distort_inverse(points_undistorted, camera_calibs['k'])
+        print("points_redistorted", points_redistorted)
+        #check that the redistorted points are close to the original points
+        np.testing.assert_array_almost_equal(points_redistorted, points, decimal=5)
+
+
+
+    def test_distort_roundtrip_npy(self):
         ref_file = pathlib.Path(__file__).parent.resolve() / 'data' / 'distortion_test_distort_roundtrip.npy'
 
         # # Build reference file

@@ -58,12 +58,10 @@ class Camera:
         X[:, 0:2] = dist.distort_inverse(X[:, 0:2], self.k)
 
         if self.projection_model == 'fisheye_equidistant':
-            xequidist, yequidist = X[:, (0,)], X[:, (1,)]
+            xequidist, yequidist = X[:, 0], X[:, 1]
             radius2d = np.sqrt(np.square(xequidist) + np.square(yequidist))
             div = np.divide(np.sin(radius2d), radius2d, out=np.ones_like(radius2d), where=radius2d != 0)
-            X[:, (0,)] = div * xequidist
-            X[:, (1,)] = div * yequidist
-            X[:, (2,)] = np.cos(radius2d)
+            X = np.stack((div * xequidist, div * yequidist, np.cos(radius2d)), axis=-1)
         elif self.projection_model == "perspective" or self.projection_model is None:
             with np.errstate(divide='ignore', invalid='ignore'):
                 X /= np.linalg.norm(X, axis=-1, keepdims=True)
@@ -99,10 +97,10 @@ class Camera:
             if self.xi != 0:
                 norm = xp.linalg.norm(X, axis=-1, keepdims=True)
                 X = xp.where(norm == 0, X, X / norm)
-                X[..., (2,)] += self.xi
             if fastmath:
-                x = X[..., 0:2] / X[:, (2,)]
+                x = X[..., 0:2] / (X[:, (2,)] + self.xi)
             else:
+                X[..., (2,)] += self.xi
                 x = X / X[:, (2,)]
         else:
             raise ValueError(f"Unknown projection model: {self.projection_model}")
