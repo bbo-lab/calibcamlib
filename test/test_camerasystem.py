@@ -30,3 +30,68 @@ class TestDistortionFunctions(unittest.TestCase):
 
         result = cs.triangulate_nopointcorr(AB, offsets)
         assert result.shape == (0, 3), f"Triangulated points should have shape (0, 3) and not {result.shape}"
+
+        # The default linedist_thres of 0.2 is larger than the distance of these cameras, so that any two lines
+        # are a correspondence. With a threshold that fits the setup, nothing is found.
+        result = cs.triangulate_unsorted(AB, offsets, linedist_thres=1e-5)
+        assert result.shape == (0, 3), f"Triangulated points should have shape (0, 3) and not {result.shape}"
+
+    @staticmethod
+    def ring_of_cameras(n_cams=4):
+        from scipy.spatial.transform import Rotation
+        calibs = []
+        for azimuth in np.deg2rad(np.linspace(20, 380, n_cams, endpoint=False)):
+            position = np.array([45 * np.cos(azimuth), 45 * np.sin(azimuth), 70.0])
+            z = -position / np.linalg.norm(position)
+            x = np.cross([0, 0, 1.0], z)
+            x /= np.linalg.norm(x)
+            rotmat = np.stack((x, np.cross(z, x), z))
+            calibs.append({'A': np.array([[1400.0, 0, 720], [0, 1400.0, 540], [0, 0, 1]]),
+                           'k': np.array([-0.04, 0.07, 0, 0, 0]),
+                           'rvec_cam': Rotation.from_matrix(rotmat).as_rotvec(), 'tvec_cam': -rotmat @ position})
+        return Camerasystem.from_calibs(calibs)
+
+    def test_triangulate_unsorted(self):
+        cs = self.ring_of_cameras()
+        rng = np.random.default_rng(0)
+        X = rng.uniform(-4, 4, size=(8, 3))
+        xy = cs.project(X)
+        # Every camera sees the points in another order; two cameras miss a point, one has a detection that
+        # is no common point
+        order = [rng.permutation(8) for _ in range(4)]
+        order[1] = order[1][order[1] != 3]
+        order[2] = order[2][order[2] != 5]
+        AB = [xy[i_cam][o] for i_cam, o in enumerate(order)]
+        AB[0] = np.concatenate((AB[0], [[100.0, 900.0]]))
+
+        points, idx, residual = cs.triangulate_unsorted(AB, linedist_thres=0.05, return_info=True)
+        assert points.shape == (8, 3)
+        assert np.all(residual < 1e-3)
+        # Points seen by all cameras come first
+        np.testing.assert_array_equal(np.count_nonzero(idx >= 0, axis=1), [4] * 6 + [3] * 2)
+        for point, point_idx in zip(points, idx):
+            i_point = np.argmin(np.linalg.norm(X - point, axis=1))
+            np.testing.assert_allclose(point, X[i_point], atol=1e-3)
+            for i_cam in range(4):  # the detections used are those of this point
+                if point_idx[i_cam] >= 0:
+                    assert order[i_cam][point_idx[i_cam]] == i_point
+                else:
+                    assert i_point not in order[i_cam]
+
+        # Array input with NaN rows, min_cams, max_points
+        AB_array = np.full((4, 9, 2), np.nan)
+        for i_cam, ab in enumerate(AB):
+            AB_array[i_cam, 9 - len(ab):] = ab
+        points_array, idx_array, _ = cs.triangulate_unsorted(AB_array, linedist_thres=0.05, return_info=True)
+        np.testing.assert_allclose(points_array, points, atol=1e-9)
+        for i_cam, ab in enumerate(AB):  # indices refer to the rows of the input, NaN rows included
+            found = idx[:, i_cam] >= 0
+            np.testing.assert_array_equal(idx_array[:, i_cam] >= 0, found)
+            np.testing.assert_array_equal(idx_array[found, i_cam], idx[found, i_cam] + 9 - len(ab))
+        assert cs.triangulate_unsorted(AB, linedist_thres=0.05, min_cams=4).shape == (6, 3)
+        assert cs.triangulate_unsorted(AB, linedist_thres=0.05, max_points=3).shape == (3, 3)
+        assert cs.triangulate_unsorted([ab[:0] for ab in AB]).shape == (0, 3)
+
+
+if __name__ == '__main__':
+    unittest.main()

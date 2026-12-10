@@ -1,6 +1,5 @@
 from copy import deepcopy
 
-import warnings
 from pathlib import Path
 
 import numpy as np
@@ -8,7 +7,7 @@ from scipy.spatial.transform import Rotation as R
 from scipy.optimize import least_squares
 import yaml
 from calibcamlib import Camera
-from calibcamlib.helper import intersect, get_line_dist
+from calibcamlib.helper import intersect, get_line_dist, triangulate_bundles
 from calibcamlib.yaml_helper import collection_to_array
 from collections.abc import Iterable
 from bbo.geometry import Line, RigidTransform, AffineTransformation, Reflection
@@ -229,7 +228,52 @@ class Camerasystem:
         # Returns 3d points np.array((..., 3)) in world coordinates.
         return self.triangulate_repro(x, offsets)
 
+    def triangulate_unsorted(self, AB, offsets=None, linedist_thres=0.2, cluster_dist=None, min_cams=2,
+                             exclusive=True, max_points=None, return_info=False):
+        """
+        Triangulates image coordinates whose order does not match between cameras, and which may be incomplete or
+        contain detections that are no common point at all (successor of triangulate_nopointcorr).
+
+        All cameras are treated alike: every pair of cameras proposes points, proposals at the same place are
+        merged, and each point is intersected from the rays of all cameras that see it (see
+        helper.triangulate_bundles).
+
+        :param AB: per camera, image coordinates of shape (M_i, 2) (list, or array (N_CAMS, M, 2); NaN rows are
+            ignored)
+        :param offsets: per camera, sensor offset (or None)
+        :param linedist_thres: max distance of two camera lines that may see the same point
+        :param cluster_dist: proposals closer than this are the same point (default: linedist_thres)
+        :param min_cams: min number of cameras that have to see a point
+        :param exclusive: use every image coordinate for at most one point
+        :param max_points: return at most this many points
+        :param return_info: also return which image coordinate of each camera belongs to each point, and the rms
+            distance of the camera lines from the point
+        :return: points (K, 3) in world coordinates, sorted by the number of cameras that see them (most first).
+            With return_info: (points, idx (K, N_CAMS) index into AB[i_cam] or -1, residual (K,))
+        """
+        if offsets is None:
+            offsets = [None] * len(self.cameras)
+        origins = self.get_camera_positions().reshape(-1, 3)
+        directions, valid_idx = [], []
+        for i_cam, (ab, offset) in enumerate(zip(AB, offsets)):
+            ab = np.asarray(ab, dtype=float).reshape(-1, 2)
+            valid = np.flatnonzero(~np.any(np.isnan(ab), axis=1))
+            valid_idx.append(valid)
+            if len(valid) == 0:
+                directions.append(np.zeros((0, 3)))
+            else:
+                directions.append(self.get_camera_lines_cam(ab[valid], i_cam, offset)[0])
+        points, idx, residual = triangulate_bundles(origins, directions, linedist_thres, cluster_dist, min_cams,
+                                                    exclusive, max_points)
+        if not return_info:
+            return points
+        for i_cam, valid in enumerate(valid_idx):  # back to indices into AB
+            found = idx[:, i_cam] >= 0
+            idx[found, i_cam] = valid[idx[found, i_cam]]
+        return points, idx, residual
+
     def triangulate_nopointcorr(self, AB, offsets=None, linedist_thres=0.2, discard_ambiguities=True, max_points=12):
+        # See triangulate_unsorted for a method that does not depend on a main camera.
         # Tries to triangulate image coordinates in shape np.array((N_CAMS, M, 2)) even if image coordinate order does
         # not match between cameras, i.e. AB is shuffled in the second dimension for each camera independently.
         # linedist_thres: distance between camera lines that is still counted as a correspondance
