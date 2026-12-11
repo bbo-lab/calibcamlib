@@ -28,8 +28,15 @@ class TestDistortionFunctions(unittest.TestCase):
         # Create dummy offsets (these would usually be camera-specific parameters)
         offsets = [None, None, None, None]
 
-        result = cs.triangulate_nopointcorr(AB, offsets)
+        with self.assertWarns(DeprecationWarning):
+            result = cs.triangulate_nopointcorr(AB, offsets)
         assert result.shape == (0, 3), f"Triangulated points should have shape (0, 3) and not {result.shape}"
+        # The method it stands for does not warn
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            result = cs.triangulate_unsorted(AB, offsets, method='main_camera')
+        assert result.shape == (0, 3)
 
         # The default linedist_thres of 0.2 is larger than the distance of these cameras, so that any two lines
         # are a correspondence. With a threshold that fits the setup, nothing is found.

@@ -100,8 +100,9 @@ clustered through a full distance matrix, which is quadratic in their number).
 
 ## Suggestions
 
- * Use `triangulate_unsorted` with its default in new code. The name `triangulate_nopointcorr` could be marked
-   as deprecated; its users (multitrackpy `v1` and `methods/legacy.py`) can switch to
+ * Use `triangulate_unsorted` with its default in new code. The name `triangulate_nopointcorr` gives a
+   `DeprecationWarning` that names the equivalent call; its users (multitrackpy `v1` and `methods/legacy.py`)
+   can switch to
    `triangulate_unsorted(..., method='main_camera', max_main_points=...)` once a calibcamlib with this method
    is released. Other users were not searched for.
  * `helper.closest_points_between_bundles` is the camera-specific case (common origin, unit vectors) of

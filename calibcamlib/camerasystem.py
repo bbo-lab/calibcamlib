@@ -1,5 +1,6 @@
 from copy import deepcopy
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -329,9 +330,13 @@ class Camerasystem:
 
     def triangulate_nopointcorr(self, AB, offsets=None, linedist_thres=0.2, discard_ambiguities=True, max_points=12):
         """
-        Former name of triangulate_unsorted(..., method='main_camera'), with its former arguments and results.
-        max_points is max_main_points there: cameras with more image coordinates cannot be the main camera.
+        Deprecated: former name of triangulate_unsorted(..., method='main_camera'), with its former arguments and
+        results. max_points is max_main_points there: cameras with more image coordinates cannot be the main camera.
         """
+        warnings.warn("Camerasystem.triangulate_nopointcorr is deprecated. For the same result use "
+                      "triangulate_unsorted(AB, offsets, linedist_thres, method='main_camera', "
+                      "discard_ambiguities=..., max_main_points=<max_points>); the default method of "
+                      "triangulate_unsorted is a different one.", DeprecationWarning, stacklevel=2)
         return self.triangulate_unsorted(AB, offsets, linedist_thres, method='main_camera',
                                          discard_ambiguities=discard_ambiguities, max_main_points=max_points)
 
