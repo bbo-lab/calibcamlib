@@ -228,31 +228,86 @@ class Camerasystem:
         # Returns 3d points np.array((..., 3)) in world coordinates.
         return self.triangulate_repro(x, offsets)
 
-    def triangulate_unsorted(self, AB, offsets=None, linedist_thres=0.2, cluster_dist=None, min_cams=2,
-                             exclusive=True, max_points=None, return_info=False):
+    def triangulate_unsorted(self, AB, offsets=None, linedist_thres=0.2, method='all_pairs', return_info=False,
+                             cluster_dist=None, min_cams=2, exclusive=True, max_points=None,
+                             discard_ambiguities=True, max_main_points=12):
         """
-        Triangulates image coordinates whose order does not match between cameras, and which may be incomplete or
-        contain detections that are no common point at all (successor of triangulate_nopointcorr).
+        Triangulates image coordinates whose order does not match between cameras, i.e. without knowing which
+        coordinate of one camera belongs to which of another. Cameras may have different numbers of coordinates,
+        miss points, and have coordinates that are no common point at all.
 
-        All cameras are treated alike: every pair of cameras proposes points, proposals at the same place are
-        merged, and each point is intersected from the rays of all cameras that see it (see
-        helper.triangulate_bundles).
+        Two methods:
 
-        :param AB: per camera, image coordinates of shape (M_i, 2) (list, or array (N_CAMS, M, 2); NaN rows are
-            ignored)
+        method='all_pairs' (default; the approach of the multitrackpy LED tracker, helper.triangulate_bundles)
+            All cameras are treated alike.
+            1. Every pair of cameras proposes points: two of their lines that pass closer than linedist_thres, in
+               front of both cameras.
+            2. Proposals closer than cluster_dist are the same point.
+            3. Each point is intersected from the lines of all its cameras. Lines further than linedist_thres from
+               the result are dropped and the point is computed again.
+            4. Points are sorted by the number of cameras that see them, then by how well their lines meet. With
+               `exclusive`, every image coordinate is used for one point only, best points first. This removes
+               most ghost points (lines of two different points that happen to pass each other).
+
+        method='main_camera' (the former triangulate_nopointcorr, results unchanged)
+            1. The camera with the most image coordinates (among those with at most max_main_points) is the main
+               camera. Each of its coordinates is one point; other points are not found.
+            2. For each main line, each other camera contributes its closest line, if that is closer than
+               linedist_thres. With discard_ambiguities, a line that is the closest one for several main lines
+               is used for none of them.
+            3. Each point is intersected from the lines collected for it.
+
+        Differences that matter when choosing:
+
+        ============================  ================================  =====================================
+                                      all_pairs                         main_camera
+        ============================  ================================  =====================================
+        Point not seen by one camera  found from the others             lost if that is the main camera
+        Lines of the other cameras    have to meet each other           only compared with the main line
+        linedist_thres                distance of the lines             distance times the sine of the angle
+                                                                        between the lines (helper.
+                                                                        get_line_dist): wider for cameras
+                                                                        looking in similar directions
+        Point behind a camera         rejected                          accepted
+        Result checked                every line within linedist_thres  no
+                                      of the point
+        Many image coordinates        all are used                      cameras with more than
+                                                                        max_main_points are no main camera;
+                                                                        if all have more: no result
+        Order of the points           most cameras first                order of the main camera
+        NaN rows in AB                ignored                           count as coordinates of the camera,
+                                                                        never match
+        Unique to the method          cluster_dist, min_cams,           discard_ambiguities, max_main_points
+                                      exclusive, max_points
+        ============================  ================================  =====================================
+
+        On synthetic data (docs/triangulate_unsorted.md) all_pairs finds more points and, with three or more
+        cameras, fewer false ones, most clearly when image coordinates are missing or there is clutter. With two
+        cameras no method can reject a ghost point by a third view. Use main_camera to reproduce earlier results.
+
+        :param AB: per camera, image coordinates of shape (M_i, 2) (list, or array (N_CAMS, M, 2))
         :param offsets: per camera, sensor offset (or None)
-        :param linedist_thres: max distance of two camera lines that may see the same point
-        :param cluster_dist: proposals closer than this are the same point (default: linedist_thres)
-        :param min_cams: min number of cameras that have to see a point
-        :param exclusive: use every image coordinate for at most one point
-        :param max_points: return at most this many points
+        :param linedist_thres: max distance of two camera lines that may see the same point (see the table)
+        :param method: 'all_pairs' or 'main_camera'
         :param return_info: also return which image coordinate of each camera belongs to each point, and the rms
             distance of the camera lines from the point
-        :return: points (K, 3) in world coordinates, sorted by the number of cameras that see them (most first).
+        :param cluster_dist: all_pairs: proposals closer than this are the same point (default: linedist_thres)
+        :param min_cams: all_pairs: min number of cameras that have to see a point
+        :param exclusive: all_pairs: use every image coordinate for at most one point
+        :param max_points: all_pairs: return at most this many points (the best ones)
+        :param discard_ambiguities: main_camera: see step 2
+        :param max_main_points: main_camera: cameras with more image coordinates cannot be the main camera
+        :return: points (K, 3) in world coordinates.
             With return_info: (points, idx (K, N_CAMS) index into AB[i_cam] or -1, residual (K,))
         """
         if offsets is None:
             offsets = [None] * len(self.cameras)
+        if method == 'main_camera':
+            points, idx, residual = self._triangulate_main_camera(AB, offsets, linedist_thres, discard_ambiguities,
+                                                                  max_main_points)
+            return (points, idx, residual) if return_info else points
+        if method != 'all_pairs':
+            raise ValueError(f"Unknown method {method!r}, use 'all_pairs' or 'main_camera'")
         origins = self.get_camera_positions().reshape(-1, 3)
         directions, valid_idx = [], []
         for i_cam, (ab, offset) in enumerate(zip(AB, offsets)):
@@ -273,27 +328,33 @@ class Camerasystem:
         return points, idx, residual
 
     def triangulate_nopointcorr(self, AB, offsets=None, linedist_thres=0.2, discard_ambiguities=True, max_points=12):
-        # See triangulate_unsorted for a method that does not depend on a main camera.
-        # Tries to triangulate image coordinates in shape np.array((N_CAMS, M, 2)) even if image coordinate order does
-        # not match between cameras, i.e. AB is shuffled in the second dimension for each camera independently.
-        # linedist_thres: distance between camera lines that is still counted as a correspondance
-        # max_points: limits number of points on which this is tried
-        # Returns 3d points np.array((..., 3)) in world coordinates.
+        """
+        Former name of triangulate_unsorted(..., method='main_camera'), with its former arguments and results.
+        max_points is max_main_points there: cameras with more image coordinates cannot be the main camera.
+        """
+        return self.triangulate_unsorted(AB, offsets, linedist_thres, method='main_camera',
+                                         discard_ambiguities=discard_ambiguities, max_main_points=max_points)
+
+    def _triangulate_main_camera(self, AB, offsets, linedist_thres, discard_ambiguities, max_main_points):
+        # method='main_camera' of triangulate_unsorted. Returns points (K, 3), idx (K, N_CAMS), residual (K,)
+        empty = np.zeros((0, 3)), np.zeros((0, len(AB)), dtype=int), np.zeros(0)
         n_AB = np.array([ab.shape[0] for ab in AB])
         if np.sum(n_AB > 0) < 2:
-            return np.zeros((0, 3))
+            return empty
 
-        max_mask = n_AB <= max_points
+        max_mask = n_AB <= max_main_points
         if not np.any(max_mask):
-            return np.zeros((0, 3))
+            return empty
         main_cam_idx = np.where(n_AB == np.max(n_AB[max_mask]))[0][0]
         if n_AB[main_cam_idx] == 0:
-            return np.zeros((0, 3))
+            return empty
 
         cam_bases = np.full((len(AB), 3), fill_value=np.nan)
 
         full_ab = np.full((len(AB), n_AB[main_cam_idx], 2), fill_value=np.nan)
         full_ab[main_cam_idx] = AB[main_cam_idx]
+        idx = np.full((n_AB[main_cam_idx], len(AB)), -1)  # image coordinate of each camera used for each point
+        idx[:, main_cam_idx] = np.arange(n_AB[main_cam_idx])
 
         full_dirs = np.full((len(AB), n_AB[main_cam_idx], 3), fill_value=np.nan)
         full_dirs[main_cam_idx, :, :], cb = self.get_camera_lines_cam(AB[main_cam_idx],
@@ -329,8 +390,9 @@ class Camerasystem:
             full_ab[iC, corrs[0], :] = ab[corrs[1]]
             # print(full_ab[iC])
             full_dirs[iC, corrs[0], :] = dirs[corrs[1].T]
+            idx[corrs[0], iC] = corrs[1]
         if full_dirs.shape[1] == 0:
-            return np.zeros((0, 3))
+            return empty
 
         #Broadcasting appears to be slower and is currently insufficiently tested.
         broadcast = False
@@ -339,8 +401,15 @@ class Camerasystem:
             points = intersect(cam_bases[np.newaxis], full_dirs)
         else:
             points = np.array([intersect(cam_bases, full_dirs[:, i, :]) for i in range(full_dirs.shape[1])])
-        points = points[~np.any(np.isnan(points), axis=1)]
-        return points
+        found = ~np.any(np.isnan(points), axis=1)
+        points, idx = points[found], idx[found]
+        residual = np.zeros(len(points))
+        for k, i in enumerate(np.flatnonzero(found)):
+            used = idx[k] >= 0
+            dirs = full_dirs[used, i] / np.linalg.norm(full_dirs[used, i], axis=1, keepdims=True)
+            v = points[k] - cam_bases[used]
+            residual[k] = np.sqrt(np.mean(np.sum((v - np.sum(v * dirs, axis=1, keepdims=True) * dirs) ** 2, axis=1)))
+        return points, idx, residual
 
     @staticmethod
     def load(filename: str | Path, unit=None):

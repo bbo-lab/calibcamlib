@@ -92,6 +92,48 @@ class TestDistortionFunctions(unittest.TestCase):
         assert cs.triangulate_unsorted(AB, linedist_thres=0.05, max_points=3).shape == (3, 3)
         assert cs.triangulate_unsorted([ab[:0] for ab in AB]).shape == (0, 3)
 
+    def test_triangulate_unsorted_methods(self):
+        cs = self.ring_of_cameras()
+        rng = np.random.default_rng(1)
+        X = rng.uniform(-4, 4, size=(6, 3))
+        xy = cs.project(X)
+        order = [rng.permutation(6) for _ in range(4)]
+        AB = [xy[i_cam][o] for i_cam, o in enumerate(order)]
+
+        # All points seen by all cameras: both methods find them, with the same correspondence
+        for method in ('all_pairs', 'main_camera'):
+            points, idx, residual = cs.triangulate_unsorted(AB, linedist_thres=0.05, method=method, return_info=True)
+            assert points.shape == (6, 3) and idx.shape == (6, 4) and residual.shape == (6,)
+            assert np.all(residual < 1e-3)
+            for point, point_idx in zip(points, idx):
+                i_point = np.argmin(np.linalg.norm(X - point, axis=1))
+                np.testing.assert_allclose(point, X[i_point], atol=1e-3)
+                np.testing.assert_array_equal([order[i_cam][point_idx[i_cam]] for i_cam in range(4)], i_point)
+            np.testing.assert_array_equal(cs.triangulate_unsorted(AB, linedist_thres=0.05, method=method), points)
+        # main_camera keeps the order of the main camera (the first one with the most coordinates)
+        np.testing.assert_array_equal(idx[:, 0], np.arange(6))
+
+        # The former name is the main camera method, with max_points as max_main_points
+        np.testing.assert_array_equal(cs.triangulate_nopointcorr(AB, [None] * 4, 0.05), points)
+        np.testing.assert_array_equal(
+            cs.triangulate_nopointcorr(AB, [None] * 4, 0.05, discard_ambiguities=False, max_points=6),
+            cs.triangulate_unsorted(AB, linedist_thres=0.05, method='main_camera', discard_ambiguities=False,
+                                    max_main_points=6))
+        assert cs.triangulate_nopointcorr(AB, [None] * 4, 0.05, max_points=5).shape == (0, 3)
+        assert cs.triangulate_unsorted(AB, method='main_camera', max_main_points=5, return_info=True)[1].shape == (0, 4)
+
+        # A point that the main camera does not see is found by all_pairs only
+        AB_missing = [ab.copy() for ab in AB]
+        AB_missing[0] = np.concatenate((AB[0][order[0] != 2], [[100.0, 900.0], [300.0, 50.0]]))  # main: 7 coordinates
+        found = {method: cs.triangulate_unsorted(AB_missing, linedist_thres=0.05, method=method)
+                 for method in ('all_pairs', 'main_camera')}
+        assert np.linalg.norm(found['all_pairs'] - X[2], axis=1).min() < 1e-3
+        assert np.linalg.norm(found['main_camera'] - X[2], axis=1).min() > 1
+        assert len(found['all_pairs']) == 6 and len(found['main_camera']) == 5
+
+        with self.assertRaises(ValueError):
+            cs.triangulate_unsorted(AB, method='unknown')
+
 
 if __name__ == '__main__':
     unittest.main()

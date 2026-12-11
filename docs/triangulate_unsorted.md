@@ -1,9 +1,24 @@
 # Triangulation without known correspondence: `triangulate_unsorted` (branch `triangulate-unsorted`)
 
 `Camerasystem.triangulate_nopointcorr` triangulates detections whose order differs between cameras. This branch
-adds `Camerasystem.triangulate_unsorted`, which uses the approach of the multitrackpy LED tracker.
-`triangulate_nopointcorr` is unchanged (apart from a comment that points to the new method), because the first
-version of multitrackpy and its MATLAB-compatible method reproduce reference results with it.
+puts it and the approach of the multitrackpy LED tracker into one method:
+
+```python
+cs.triangulate_unsorted(AB, offsets=None, linedist_thres=0.2, method='all_pairs', return_info=False, ...)
+```
+
+ * `method='all_pairs'` (default): the approach of multitrackpy, described below.
+ * `method='main_camera'`: the code of `triangulate_nopointcorr`, moved without changes to what it computes.
+ * `triangulate_nopointcorr(AB, offsets, linedist_thres, discard_ambiguities, max_points)` still exists, with
+   its arguments and results, and calls `method='main_camera'` (its `max_points` is `max_main_points` there).
+   The first version of multitrackpy and its MATLAB-compatible method reproduce reference results with it, so
+   they need no change. Checked: 1800 calls on random scenes with 2, 4 and 6 cameras and four settings return
+   exactly the same arrays as before the change.
+ * Both methods take `offsets=None` and `return_info=True` (index of the image coordinate of each camera per
+   point, and the rms distance of the lines from the point).
+
+The docstring of the method has the two procedures and a table of their differences. The names in the tables
+below, "nopointcorr" and "unsorted", are `method='main_camera'` and `method='all_pairs'`.
 
 ## What limits `triangulate_nopointcorr`
 
@@ -85,9 +100,10 @@ clustered through a full distance matrix, which is quadratic in their number).
 
 ## Suggestions
 
- * Use `triangulate_unsorted` in new code. `triangulate_nopointcorr` could be marked as deprecated once the
-   users (multitrackpy `v1` and `methods/legacy.py`) do not need it for reference results any more; other users
-   were not searched for.
+ * Use `triangulate_unsorted` with its default in new code. The name `triangulate_nopointcorr` could be marked
+   as deprecated; its users (multitrackpy `v1` and `methods/legacy.py`) can switch to
+   `triangulate_unsorted(..., method='main_camera', max_main_points=...)` once a calibcamlib with this method
+   is released. Other users were not searched for.
  * `helper.closest_points_between_bundles` is the camera-specific case (common origin, unit vectors) of
    `bbo.geometry.closest_points_between_lines`, which is proposed on the branch `geometry-extensions` of bbo.
    After a merge there, it can call that function. Likewise `helper.intersect` is a copy of
