@@ -110,7 +110,11 @@ clustered through a full distance matrix, which is quadratic in their number).
    `geometry-extensions` of bbo. This branch therefore needs that one; `calibcamlib.helper` cannot be imported
    with a bbo that does not have the function. The required bbo version in `pyproject.toml` (`bbo-bbo>=0.5.0`)
    has to be raised to the release that contains it.
- * `helper.intersect` is a copy of `bbo.geometry.intersect` and could be imported from there as well.
+ * `helper.intersect` was a copy of `bbo.geometry.intersect` and is now imported from there
+   (`calibcamlib.helper.intersect` still works). Compared before the change: identical results for one set of
+   lines and for stacks of sets (also with NaN lines, parallel lines, 2d, float32), same run time. The function
+   of bbo additionally accepts integer directions in stacks, where the copy raised. For stacks of line sets
+   this again needs the bbo branch: the function of bbo `main` raises there with numpy 2.
  * multitrackpy's own triangulation for building the LED model (`modelbuilder.triangulate_clean`) is stricter
    on purpose (a point is dropped if any of its lines has a second partner) and additionally uses blob areas;
    it stays there.

@@ -1,71 +1,12 @@
 import numpy as np
-from bbo.geometry import closest_points_between_line_pairs
+# intersect was a copy of the function of bbo.geometry; it is imported here so that calibcamlib.helper.intersect
+# stays available
+from bbo.geometry import closest_points_between_line_pairs, intersect  # noqa: F401
 
 
 def get_line_dist(r1, e1, r2, e2):
     n = np.cross(e1, e2)
     return np.abs(np.sum(n * (r1 - r2)))
-
-
-def intersect(bases, vecs):
-    """
-    Compute the intersection point of a set of lines in an arbitrary-dimensional space.
-
-    Each line is defined by a base point and a direction vector.
-    The function calculates the intersection point by projecting the base points onto
-    the null spaces of the direction vectors, then solving the resulting linear system.
-
-    Parameters:
-    -----------
-    bases : numpy.ndarray
-        An array of shape (n, d) where each row represents the base point of a line in d-dimensional space.
-    vecs : numpy.ndarray
-        An array of shape (n, d) where each row represents the direction vector of a line in d-dimensional space.
-
-    Returns:
-    --------
-    numpy.ndarray
-        A 1D array of shape (d,) representing the intersection point of the lines.
-        If the input data is invalid, or if the lines do not intersect uniquely,
-        the function returns an array filled with NaN.
-    """
-    bases = np.asarray(bases)
-    vecs = np.asarray(vecs)
-    ray_ok = ~np.any(np.isnan(bases) | np.isnan(vecs), axis=-1)
-    if bases.ndim == 2:
-        bases = bases[ray_ok]
-        vecs = vecs[ray_ok]
-        n = bases.shape[0]
-        d = bases.shape[1]
-        if n < 2:
-            return np.full(d, fill_value=np.nan)
-
-        vecs = vecs / np.linalg.norm(vecs, axis=1, keepdims=True)  # Normalize vecs
-
-        M_sum = np.eye(vecs.shape[1]) * n - np.einsum('ki,kj->ij', vecs, vecs)  # Shape: (d, d)
-        # Check rank
-        if np.linalg.det(M_sum) < 1e-10:
-            return np.full(d, fill_value=np.nan)
-
-        Mbase_sum = np.sum(bases,axis=0) - np.dot(np.einsum('ij,ij->i',vecs, bases),vecs)  # Shape: (d)
-        return np.linalg.solve(M_sum, Mbase_sum)
-    else:
-        bases = np.where(ray_ok[..., None], bases, 0)
-        vecs = np.where(ray_ok[..., None], vecs, 0)
-        vecs_norm = np.linalg.norm(vecs, axis=-1, keepdims=True)
-        np.divide(vecs, vecs_norm, where=vecs_norm > 0, out=vecs)
-        valid_counts = np.count_nonzero(ray_ok, axis=-1, keepdims=True)
-        identity = np.eye(vecs.shape[-1])[None, :, :]  # Shape (1, d, d)
-        M_sum = valid_counts[:, None] * identity - np.einsum('mij,mik->mjk', vecs, vecs)
-
-        non_singular_mask = ~(np.linalg.det(M_sum) < 1e-10)
-
-        proj = np.einsum('mij,mij->mi', vecs, bases)[..., None] * vecs
-        Mbase_sum = np.sum(bases - proj, axis=1)
-
-        intersections = np.full((M_sum.shape[0], vecs.shape[-1]), np.nan)
-        intersections[non_singular_mask] = np.linalg.solve(M_sum[non_singular_mask], Mbase_sum[non_singular_mask][..., np.newaxis])[...,0]
-        return intersections
 
 
 def triangulate_bundles(origins, directions, linedist_thres, cluster_dist=None, min_cams=2, exclusive=True,
