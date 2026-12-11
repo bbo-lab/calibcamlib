@@ -105,11 +105,12 @@ clustered through a full distance matrix, which is quadratic in their number).
    can switch to
    `triangulate_unsorted(..., method='main_camera', max_main_points=...)` once a calibcamlib with this method
    is released. Other users were not searched for.
- * `helper.closest_points_between_line_pairs` (closest approach of two lines, broadcasting over any number of
-   pairs; unit directions) has the name and call of `bbo.geometry.closest_points_between_line_pairs`, which is
-   proposed on the branch `geometry-extensions` of bbo with more options (`normalized`, dtype, array module).
-   After a merge there, it can be replaced by that function. Likewise `helper.intersect` is a copy of
-   `bbo.geometry.intersect`.
+ * **Dependency:** `helper.triangulate_bundles` uses `bbo.geometry.closest_points_between_line_pairs` (closest
+   approach of two lines, broadcasting over any number of pairs), which is new on the branch
+   `geometry-extensions` of bbo. This branch therefore needs that one; `calibcamlib.helper` cannot be imported
+   with a bbo that does not have the function. The required bbo version in `pyproject.toml` (`bbo-bbo>=0.5.0`)
+   has to be raised to the release that contains it.
+ * `helper.intersect` is a copy of `bbo.geometry.intersect` and could be imported from there as well.
  * multitrackpy's own triangulation for building the LED model (`modelbuilder.triangulate_clean`) is stricter
    on purpose (a point is dropped if any of its lines has a second partner) and additionally uses blob areas;
    it stays there.

@@ -1,4 +1,5 @@
 import numpy as np
+from bbo.geometry import closest_points_between_line_pairs
 
 
 def get_line_dist(r1, e1, r2, e2):
@@ -67,36 +68,6 @@ def intersect(bases, vecs):
         return intersections
 
 
-def closest_points_between_line_pairs(position_a, direction_a, position_b, direction_b):
-    """
-    Closest approach of two lines, a and b, for any number of such pairs.
-
-    All arguments are (..., 3) and are broadcast against each other. For every line of one set against every line
-    of another, add axes: direction_a[:, np.newaxis], direction_b[np.newaxis]. For the point where more than two
-    lines meet, see intersect.
-
-    The same function with the same name is proposed for bbo.geometry (there with more options); once bbo has it,
-    this one can be replaced by it.
-
-    :param position_a, position_b: a point on each line
-    :param direction_a, direction_b: unit vectors
-    :return: (point_a, point_b, t_a, t_b): the points position + t * direction on each line that are closest to the
-        other line, shapes (..., 3), (..., 3), (...), (...). Negative t: behind the position. NaN for parallel lines.
-    """
-    position_a, direction_a = np.asarray(position_a), np.asarray(direction_a)
-    position_b, direction_b = np.asarray(position_b), np.asarray(direction_b)
-    w = position_a - position_b
-    ab = np.sum(direction_a * direction_b, axis=-1)
-    aw = np.sum(direction_a * w, axis=-1)
-    bw = np.sum(direction_b * w, axis=-1)
-    denominator = 1 - ab * ab
-    denominator = np.where(denominator > 1e-12, denominator, np.nan)
-    t_a = (ab * bw - aw) / denominator
-    t_b = (bw - ab * aw) / denominator
-    return (position_a + t_a[..., np.newaxis] * direction_a, position_b + t_b[..., np.newaxis] * direction_b,
-            t_a, t_b)
-
-
 def triangulate_bundles(origins, directions, linedist_thres, cluster_dist=None, min_cams=2, exclusive=True,
                         max_points=None):
     """
@@ -140,9 +111,10 @@ def triangulate_bundles(origins, directions, linedist_thres, cluster_dist=None, 
     cams = [i for i in range(n_cams) if len(rays[i])]
     for ii, i in enumerate(cams):
         for j in cams[ii + 1:]:
-            # every ray of camera i with every ray of camera j
+            # every ray of camera i with every ray of camera j (rays are unit vectors)
             p_i, p_j, s, u = closest_points_between_line_pairs(origins[i], rays[i][:, np.newaxis, :],
-                                                               origins[j], rays[j][np.newaxis, :, :])
+                                                               origins[j], rays[j][np.newaxis, :, :],
+                                                               normalized=True)
             with np.errstate(invalid='ignore'):
                 ok = (np.linalg.norm(p_i - p_j, axis=-1) < linedist_thres) & (s > 0) & (u > 0)
             a, b = np.nonzero(ok)
