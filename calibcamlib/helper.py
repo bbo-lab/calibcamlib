@@ -67,25 +67,34 @@ def intersect(bases, vecs):
         return intersections
 
 
-def closest_points_between_bundles(origin_a, directions_a, origin_b, directions_b):
+def closest_points_between_line_pairs(position_a, direction_a, position_b, direction_b):
     """
-    Closest approach of every ray of bundle a to every ray of bundle b.
+    Closest approach of two lines, a and b, for any number of such pairs.
 
-    :param origin_a, origin_b: (3,) common origin of the rays of each bundle (camera positions)
-    :param directions_a, directions_b: (na, 3), (nb, 3) unit vectors
-    :return: points on the rays of a (na, nb, 3), points on the rays of b (na, nb, 3), and their position along the
-        rays (na, nb), (na, nb) (negative: behind the origin). NaN for parallel rays.
+    All arguments are (..., 3) and are broadcast against each other. For every line of one set against every line
+    of another, add axes: direction_a[:, np.newaxis], direction_b[np.newaxis]. For the point where more than two
+    lines meet, see intersect.
+
+    The same function with the same name is proposed for bbo.geometry (there with more options); once bbo has it,
+    this one can be replaced by it.
+
+    :param position_a, position_b: a point on each line
+    :param direction_a, direction_b: unit vectors
+    :return: (point_a, point_b, t_a, t_b): the points position + t * direction on each line that are closest to the
+        other line, shapes (..., 3), (..., 3), (...), (...). Negative t: behind the position. NaN for parallel lines.
     """
-    w0 = origin_a - origin_b
-    b = directions_a @ directions_b.T
-    d, e = directions_a @ w0, directions_b @ w0
-    denom = 1 - b ** 2
-    denom = np.where(denom < 1e-12, np.nan, denom)
-    s = (b * e[np.newaxis, :] - d[:, np.newaxis]) / denom
-    u = (e[np.newaxis, :] - b * d[:, np.newaxis]) / denom
-    p_a = origin_a + s[:, :, np.newaxis] * directions_a[:, np.newaxis, :]
-    p_b = origin_b + u[:, :, np.newaxis] * directions_b[np.newaxis, :, :]
-    return p_a, p_b, s, u
+    position_a, direction_a = np.asarray(position_a), np.asarray(direction_a)
+    position_b, direction_b = np.asarray(position_b), np.asarray(direction_b)
+    w = position_a - position_b
+    ab = np.sum(direction_a * direction_b, axis=-1)
+    aw = np.sum(direction_a * w, axis=-1)
+    bw = np.sum(direction_b * w, axis=-1)
+    denominator = 1 - ab * ab
+    denominator = np.where(denominator > 1e-12, denominator, np.nan)
+    t_a = (ab * bw - aw) / denominator
+    t_b = (bw - ab * aw) / denominator
+    return (position_a + t_a[..., np.newaxis] * direction_a, position_b + t_b[..., np.newaxis] * direction_b,
+            t_a, t_b)
 
 
 def triangulate_bundles(origins, directions, linedist_thres, cluster_dist=None, min_cams=2, exclusive=True,
@@ -131,7 +140,9 @@ def triangulate_bundles(origins, directions, linedist_thres, cluster_dist=None, 
     cams = [i for i in range(n_cams) if len(rays[i])]
     for ii, i in enumerate(cams):
         for j in cams[ii + 1:]:
-            p_i, p_j, s, u = closest_points_between_bundles(origins[i], rays[i], origins[j], rays[j])
+            # every ray of camera i with every ray of camera j
+            p_i, p_j, s, u = closest_points_between_line_pairs(origins[i], rays[i][:, np.newaxis, :],
+                                                               origins[j], rays[j][np.newaxis, :, :])
             with np.errstate(invalid='ignore'):
                 ok = (np.linalg.norm(p_i - p_j, axis=-1) < linedist_thres) & (s > 0) & (u > 0)
             a, b = np.nonzero(ok)
